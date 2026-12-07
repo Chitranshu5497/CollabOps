@@ -1,25 +1,29 @@
+
+import { performance } from "node:perf_hooks";
 import prisma from "../../config/prisma";
 import redis from "../../config/redis";
 
 export const globalSearch = async (query: string, userId: string) => {
+  const startTime = performance.now();
+
   const normalizedQuery = query.trim().toLowerCase();
 
-  // IMPORTANT:
-  // Cache must be user-specific because search results
-  // depend on the user's workspace memberships.
+  // Cache remains user-specific
   const cacheKey = `search:${userId}:${normalizedQuery}`;
 
   const cached = await redis.get(cacheKey);
 
   if (cached) {
-    console.log("✅ Search served from Redis");
+    const latency = performance.now() - startTime;
+
+    console.log(
+      `CACHE_HIT | ${latency.toFixed(2)} ms`
+    );
+
     return JSON.parse(cached);
   }
 
-  console.log("❌ Search served from Database");
-
   const [workspaces, tasks] = await Promise.all([
-    // Only workspaces where the user is a member
     prisma.workspace.findMany({
       where: {
         AND: [
@@ -41,8 +45,6 @@ export const globalSearch = async (query: string, userId: string) => {
       take: 5,
     }),
 
-    // Only tasks belonging to workspaces
-    // where the user is a member
     prisma.task.findMany({
       where: {
         AND: [
@@ -76,6 +78,12 @@ export const globalSearch = async (query: string, userId: string) => {
   };
 
   await redis.setEx(cacheKey, 300, JSON.stringify(result));
+
+  const latency = performance.now() - startTime;
+
+  console.log(
+    `CACHE_MISS | ${latency.toFixed(2)} ms`
+  );
 
   return result;
 };
